@@ -35,6 +35,7 @@ Heart donor–recipient compatibility demo. TanStack Start (React 19) + TanStack
 
 ## Invariants that are easy to break
 
+- Data is private per user. Every clinical table has `owner_id` (the Neon Auth user id). Repos take `owner` right after the executor and filter on it in every query; functions pass `context.owner`. Copied-in records (demo seed, backup import) get `scopedId(owner, id)`. New users must save a profile (`/onboarding`) before the app shell loads.
 - `audit_log`, `match_results`, `criteria_versions`, `record_snapshots` and `decisions` are append-only. DB triggers reject UPDATE/DELETE, so insert new rows instead.
 - Write every timestamp from app code with `new Date()`. Never use `now()` or `defaultNow()`, because keyset cursors depend on millisecond precision.
 - IDs are `text` (≤64 chars, prefixed, from `newId(prefix)` in `domain/factories.ts`), not uuid columns.

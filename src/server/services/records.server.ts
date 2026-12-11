@@ -11,12 +11,19 @@ const donorLabel = (d: Donor) => d.identity.donorId
 
 export async function createPatientWithRun(
   db: Db,
+  owner: string,
   input: Patient,
   actor: string
 ) {
   return db.transaction(async (tx) => {
-    const patient: Versioned<Patient> = await insertPatient(tx, input, actor)
+    const patient: Versioned<Patient> = await insertPatient(
+      tx,
+      owner,
+      input,
+      actor
+    )
     const runId = await enqueueRun(tx, {
+      owner,
       subjectKind: "patient",
       subjectId: patient.record.id,
       subjectLabel: patientLabel(patient.record),
@@ -27,10 +34,16 @@ export async function createPatientWithRun(
   })
 }
 
-export async function createDonorWithRun(db: Db, input: Donor, actor: string) {
+export async function createDonorWithRun(
+  db: Db,
+  owner: string,
+  input: Donor,
+  actor: string
+) {
   return db.transaction(async (tx) => {
-    const donor: Versioned<Donor> = await insertDonor(tx, input, actor)
+    const donor: Versioned<Donor> = await insertDonor(tx, owner, input, actor)
     const runId = await enqueueRun(tx, {
+      owner,
       subjectKind: "donor",
       subjectId: donor.record.id,
       subjectLabel: donorLabel(donor.record),
@@ -41,11 +54,17 @@ export async function createDonorWithRun(db: Db, input: Donor, actor: string) {
   })
 }
 
-export async function rerunForPatient(db: Db, id: string, actor: string) {
+export async function rerunForPatient(
+  db: Db,
+  owner: string,
+  id: string,
+  actor: string
+) {
   return db.transaction(async (tx) => {
-    const { record } = await getPatient(tx, id)
+    const { record } = await getPatient(tx, owner, id)
     return {
       runId: await enqueueRun(tx, {
+        owner,
         subjectKind: "patient",
         subjectId: id,
         subjectLabel: patientLabel(record),
@@ -56,11 +75,17 @@ export async function rerunForPatient(db: Db, id: string, actor: string) {
   })
 }
 
-export async function rerunForDonor(db: Db, id: string, actor: string) {
+export async function rerunForDonor(
+  db: Db,
+  owner: string,
+  id: string,
+  actor: string
+) {
   return db.transaction(async (tx) => {
-    const { record } = await getDonor(tx, id)
+    const { record } = await getDonor(tx, owner, id)
     return {
       runId: await enqueueRun(tx, {
+        owner,
         subjectKind: "donor",
         subjectId: id,
         subjectLabel: donorLabel(record),

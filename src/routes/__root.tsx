@@ -4,6 +4,7 @@ import {
   Scripts,
   createRootRouteWithContext,
   redirect,
+  useRouterState,
 } from "@tanstack/react-router"
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools"
 import { ReactQueryDevtoolsPanel } from "@tanstack/react-query-devtools"
@@ -32,12 +33,23 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         to: "/sign-in",
         search: { redirect: location.href },
       })
+    // New users tell us their hospital, department and post before anything else.
+    if (
+      user &&
+      !user.profile &&
+      location.pathname !== "/onboarding" &&
+      location.pathname !== "/sign-in"
+    )
+      throw redirect({
+        to: "/onboarding",
+        search: { redirect: location.href },
+      })
     return { prefs, user }
   },
   // Active runs feed the header indicator and sidebar badge; include them in the SSR HTML.
   // ensureQueryData returns the cached value instantly after the first load.
   loader: ({ context }) =>
-    context.user
+    context.user?.profile
       ? context.queryClient.ensureQueryData(matchingQueries.active())
       : undefined,
   head: () => ({
@@ -64,12 +76,19 @@ export const Route = createRootRouteWithContext<RouterContext>()({
   component: RootComponent,
 })
 
+/** Full-screen pages that never sit inside the app frame, even for a signed-in user. */
+const BARE_ROUTES = new Set<string>(["/sign-in", "/onboarding"])
+
 function RootComponent() {
   const { user } = Route.useRouteContext()
+  // Rendered matches, not the pending location: the frame changes with the page, not before it.
+  const bare = useRouterState({
+    select: (s) => s.matches.some((m) => BARE_ROUTES.has(m.routeId)),
+  })
   return (
     <TooltipProvider>
       <Toaster>
-        {user ? (
+        {user?.profile && !bare ? (
           <AppShell userId={user.id}>
             <Outlet />
           </AppShell>

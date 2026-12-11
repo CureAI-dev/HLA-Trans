@@ -27,6 +27,7 @@ async function wakeWorker(exec: Executor, runId: string): Promise<void> {
 }
 
 export type EnqueueInput = {
+  owner: string
   subjectKind: "patient" | "donor"
   subjectId: string
   subjectLabel: string
@@ -39,11 +40,12 @@ export async function enqueueRun(
   exec: Executor,
   input: EnqueueInput
 ): Promise<string> {
-  const criteria = await latestCriteria(exec)
+  const criteria = await latestCriteria(exec, input.owner)
   const id = newId("run")
   const now = new Date()
   await exec.insert(matchRuns).values({
     id,
+    ownerId: input.owner,
     trigger: input.trigger,
     subjectKind: input.subjectKind,
     subjectId: input.subjectId,
@@ -54,6 +56,7 @@ export async function enqueueRun(
     createdAt: now,
   })
   await appendAudit(exec, {
+    owner: input.owner,
     actor: input.actor,
     action: "match_run.queued",
     subjectId: id,
@@ -108,10 +111,11 @@ export async function finishRun(
           inArray(matchRuns.status, ["queued", "running"])
         )
       )
-      .returning({ label: matchRuns.subjectLabel })
+      .returning({ label: matchRuns.subjectLabel, owner: matchRuns.ownerId })
   )
   if (row)
     await appendAudit(exec, {
+      owner: row.owner,
       actor,
       action: `match_run.${status}`,
       subjectId: runId,
@@ -161,17 +165,22 @@ export async function reapStaleRuns(
   now = new Date()
 ): Promise<number> {
   const staleBefore = new Date(now.getTime() - STALE_AFTER_MS)
-  const result = await exec.execute<{ id: string; status: string }>(sql`
+  const result = await exec.execute<{
+    id: string
+    status: string
+    owner_id: string
+  }>(sql`
     update ${matchRuns}
        set status = case when attempts >= ${MAX_ATTEMPTS} then 'failed' else 'queued' end,
            error = case when attempts >= ${MAX_ATTEMPTS} then 'The worker stopped responding repeatedly.' else error end,
            finished_at = case when attempts >= ${MAX_ATTEMPTS} then ${now}::timestamptz else null end
      where status = 'running' and heartbeat_at < ${staleBefore}
-    returning id, status`)
+    returning id, status, owner_id`)
   for (const row of result.rows) {
     if (row.status === "queued") await wakeWorker(exec, row.id)
     else
       await appendAudit(exec, {
+        owner: row.owner_id,
         actor: "System",
         action: "match_run.failed",
         subjectId: row.id,
@@ -184,6 +193,7 @@ export async function reapStaleRuns(
 
 export async function requestCancel(
   exec: Executor,
+  owner: string,
   runId: string,
   actor: string
 ): Promise<RunStatus> {
@@ -193,15 +203,16 @@ export async function requestCancel(
        set cancel_requested = true,
            status = case when status = 'queued' then 'cancelled' else status end,
            finished_at = case when status = 'queued' then ${now} else finished_at end
-     where id = ${runId} and status in ('queued', 'running')
+     where id = ${runId} and owner_id = ${owner} and status in ('queued', 'running')
     returning status, subject_label as label`)
   const row = first(result.rows)
   if (!row) {
-    await getRun(exec, runId) // NOT_FOUND if missing
+    await getRun(exec, owner, runId) // NOT_FOUND if missing
     throw new AppError("CONFLICT", "This run has already finished.")
   }
   if (row.status === "cancelled")
     await appendAudit(exec, {
+      owner,
       actor,
       action: "match_run.cancelled",
       subjectId: runId,
@@ -243,7 +254,10 @@ const toRunRow = (r: RawRun): RunRow => ({
   finishedAt: r.finishedAt?.toISOString() ?? null,
 })
 
-export async function listActiveRuns(exec: Executor): Promise<RunRow[]> {
+export async function listActiveRuns(
+  exec: Executor,
+  owner: string
+): Promise<RunRow[]> {
   const rows = await exec
     .select(runSelect)
     .from(matchRuns)
@@ -251,7 +265,12 @@ export async function listActiveRuns(exec: Executor): Promise<RunRow[]> {
       criteriaVersions,
       eq(criteriaVersions.id, matchRuns.criteriaVersionId)
     )
-    .where(inArray(matchRuns.status, ["queued", "running"]))
+    .where(
+      and(
+        eq(matchRuns.ownerId, owner),
+        inArray(matchRuns.status, ["queued", "running"])
+      )
+    )
     .orderBy(matchRuns.createdAt)
   return rows.map(toRunRow)
 }
@@ -269,6 +288,7 @@ export type RunHistoryInput = {
 
 export async function listRunHistory(
   exec: Executor,
+  owner: string,
   input: RunHistoryInput
 ): Promise<Page<RunRow>> {
   const limit = Math.min(input.limit ?? 50, 200)
@@ -282,6 +302,7 @@ export async function listRunHistory(
     )
     .where(
       and(
+        eq(matchRuns.ownerId, owner),
         input.status ? eq(matchRuns.status, input.status) : undefined,
         input.subjectKind
           ? eq(matchRuns.subjectKind, input.subjectKind)
@@ -307,7 +328,11 @@ export async function listRunHistory(
   }))
 }
 
-export async function getRun(exec: Executor, id: string): Promise<RunRow> {
+export async function getRun(
+  exec: Executor,
+  owner: string,
+  id: string
+): Promise<RunRow> {
   const row = first(
     await exec
       .select(runSelect)
@@ -316,7 +341,7 @@ export async function getRun(exec: Executor, id: string): Promise<RunRow> {
         criteriaVersions,
         eq(criteriaVersions.id, matchRuns.criteriaVersionId)
       )
-      .where(eq(matchRuns.id, id))
+      .where(and(eq(matchRuns.id, id), eq(matchRuns.ownerId, owner)))
   )
   if (!row) throw new AppError("NOT_FOUND", "Match run not found.")
   return toRunRow(row)

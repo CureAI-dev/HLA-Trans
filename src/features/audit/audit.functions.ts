@@ -13,4 +13,4 @@ export type AuditSearch = z.infer<typeof auditSearch>
 export const listAuditFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(auditSearch)
-  .handler(({ data }) => listAudit(getDb(), data))
+  .handler(({ data, context }) => listAudit(getDb(), context.owner, data))

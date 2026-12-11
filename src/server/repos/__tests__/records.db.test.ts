@@ -19,6 +19,9 @@ import { putSnapshots } from "../snapshots.server"
 import { donor, patient } from "@/domain/__tests__/builders"
 import { AppError } from "@/lib/app-error"
 
+/** Owner of every record a test writes (the Neon Auth user id in the app). */
+const OWNER = "user_test"
+
 describe("patients repository", () => {
   beforeEach(resetTestDb)
   afterAll(closeTestDb)
@@ -30,22 +33,41 @@ describe("patients repository", () => {
       id: "pat_a",
       identity: { firstName: "Maya", lastName: "Chen", mrn: "MRN-1" },
     })
-    await insertPatient(db, p, actor)
-    const got = await getPatient(db, "pat_a")
+    await insertPatient(db, OWNER, p, actor)
+    const got = await getPatient(db, OWNER, "pat_a")
     expect(got.version).toBe(1)
     expect(got.record.identity.lastName).toBe("Chen")
-    const page = await listPatients(db, { q: "chen" })
+    const page = await listPatients(db, OWNER, { q: "chen" })
     expect(page.items.map((r) => r.fullName)).toEqual(["Maya Chen"])
     expect(page.items[0]).not.toHaveProperty("data")
+  })
+
+  it("hides a patient from every other owner", async () => {
+    const db = testDb()
+    const p = patient({ id: "pat_private" })
+    await insertPatient(db, OWNER, p, actor)
+    const other = "user_other"
+    expect((await listPatients(db, other, {})).items).toHaveLength(0)
+    await expect(getPatient(db, other, p.id)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    })
+    await expect(
+      updatePatient(db, other, { ...p, notes: "x" }, 1, actor)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
+    await expect(
+      softDeletePatient(db, other, p.id, actor)
+    ).rejects.toMatchObject({ code: "NOT_FOUND" })
+    expect(await activePatients(db, other)).toHaveLength(0)
+    expect((await getPatient(db, OWNER, p.id)).version).toBe(1)
   })
 
   it("rejects a stale version with CONFLICT", async () => {
     const db = testDb()
     const p = patient({ id: "pat_b" })
-    await insertPatient(db, p, actor)
-    await updatePatient(db, { ...p, notes: "one" }, 1, actor)
+    await insertPatient(db, OWNER, p, actor)
+    await updatePatient(db, OWNER, { ...p, notes: "one" }, 1, actor)
     await expect(
-      updatePatient(db, { ...p, notes: "two" }, 1, actor)
+      updatePatient(db, OWNER, { ...p, notes: "two" }, 1, actor)
     ).rejects.toMatchObject({ code: "CONFLICT" })
   })
 
@@ -53,23 +75,26 @@ describe("patients repository", () => {
     const db = testDb()
     await insertPatient(
       db,
+      OWNER,
       patient({ id: "pat_c", listing: { state: "active" } }),
       actor
     )
-    await softDeletePatient(db, "pat_c", actor)
-    expect((await listPatients(db, {})).items).toHaveLength(0)
-    expect(await activePatients(db)).toHaveLength(0)
-    await expect(getPatient(db, "pat_c")).rejects.toBeInstanceOf(AppError)
+    await softDeletePatient(db, OWNER, "pat_c", actor)
+    expect((await listPatients(db, OWNER, {})).items).toHaveLength(0)
+    expect(await activePatients(db, OWNER)).toHaveLength(0)
+    await expect(getPatient(db, OWNER, "pat_c")).rejects.toBeInstanceOf(
+      AppError
+    )
   })
 
   it("paginates by keyset without gaps or duplicates", async () => {
     const db = testDb()
     for (let i = 0; i < 7; i++)
-      await insertPatient(db, patient({ id: `pat_${i}` }), actor)
+      await insertPatient(db, OWNER, patient({ id: `pat_${i}` }), actor)
     const seen: string[] = []
     let cursor: string | undefined
     do {
-      const page = await listPatients(db, { cursor, limit: 3 })
+      const page = await listPatients(db, OWNER, { cursor, limit: 3 })
       seen.push(...page.items.map((r) => r.id))
       cursor = page.nextCursor ?? undefined
     } while (cursor)
@@ -95,11 +120,17 @@ describe("donors repository", () => {
   it("rejects a stale version with CONFLICT", async () => {
     const db = testDb()
     const d = donor({ id: "don_b" })
-    await insertDonor(db, d, actor)
-    const updated = await updateDonor(db, { ...d, notes: "one" }, 1, actor)
+    await insertDonor(db, OWNER, d, actor)
+    const updated = await updateDonor(
+      db,
+      OWNER,
+      { ...d, notes: "one" },
+      1,
+      actor
+    )
     expect(updated.version).toBe(2)
     await expect(
-      updateDonor(db, { ...d, notes: "two" }, 1, actor)
+      updateDonor(db, OWNER, { ...d, notes: "two" }, 1, actor)
     ).rejects.toMatchObject({ code: "CONFLICT" })
   })
 
@@ -107,13 +138,14 @@ describe("donors repository", () => {
     const db = testDb()
     await insertDonor(
       db,
+      OWNER,
       donor({ id: "don_c", identity: { state: "available" } }),
       actor
     )
-    expect(await availableDonors(db)).toHaveLength(1)
-    await softDeleteDonor(db, "don_c", actor)
-    expect(await availableDonors(db)).toHaveLength(0)
-    await expect(getDonor(db, "don_c")).rejects.toMatchObject({
+    expect(await availableDonors(db, OWNER)).toHaveLength(1)
+    await softDeleteDonor(db, OWNER, "don_c", actor)
+    expect(await availableDonors(db, OWNER)).toHaveLength(0)
+    await expect(getDonor(db, OWNER, "don_c")).rejects.toMatchObject({
       code: "NOT_FOUND",
     })
   })

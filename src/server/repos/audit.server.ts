@@ -7,6 +7,8 @@ import { newId } from "@/domain/factories"
 import type { Page } from "@/lib/cursor"
 
 export type AuditInput = {
+  /** The user whose data this entry belongs to (who sees it in their audit log). */
+  owner: string
   actor: string
   action: AuditAction
   subjectId: string
@@ -28,6 +30,7 @@ export async function appendAudit(
 ): Promise<void> {
   await exec.insert(auditLog).values({
     id: newId("aud"),
+    ownerId: entry.owner,
     at: entry.at ?? new Date(),
     actor: entry.actor || "Unspecified clinician",
     action: entry.action,
@@ -38,6 +41,7 @@ export async function appendAudit(
 
 export async function listAudit(
   exec: Executor,
+  owner: string,
   input: { action?: string; cursor?: string; limit?: number }
 ): Promise<Page<AuditRow>> {
   const limit = input.limit ?? 50
@@ -47,6 +51,7 @@ export async function listAudit(
     .from(auditLog)
     .where(
       and(
+        eq(auditLog.ownerId, owner),
         input.action ? eq(auditLog.action, input.action) : undefined,
         cursor
           ? after(auditLog.at, auditLog.id, cursor, "desc", "timestamptz")

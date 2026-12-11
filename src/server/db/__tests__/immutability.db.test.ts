@@ -20,6 +20,7 @@ describe("append-only tables", () => {
     const db = testDb()
     await db.insert(auditLog).values({
       id: "aud_1",
+      ownerId: "user_test",
       at,
       actor: "Dr Test",
       action: "data.seeded",
@@ -41,6 +42,7 @@ describe("append-only tables", () => {
     const db = testDb()
     await db.insert(criteriaVersions).values({
       id: "crv_1",
+      ownerId: "user_test",
       version: 1,
       author: "System",
       changeNote: "init",

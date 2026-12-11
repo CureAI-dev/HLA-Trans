@@ -22,7 +22,7 @@ cp .env.example .env   # then fill it in, see below
 bun install --frozen-lockfile
 bun run db:up          # Postgres 18: dev on :5442, tests on :5444
 bun run db:migrate
-bun run db:seed        # optional: 24 patients, 12 donors, queues match runs
+bun run db:seed <user-id>  # optional: 24 patients, 12 donors for that user, queues match runs
 bun run dev            # web on http://localhost:3000 + the matching worker
 ```
 

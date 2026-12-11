@@ -78,22 +78,26 @@ const rowSelect = {
 /** Highest-urgency statuses: adult 1 and 2, pediatric 1A. */
 export const HIGH_URGENCY = ["A1", "A2", "P1A"] as const
 
-const flagCondition: Record<PatientFlag, () => SQL | undefined> = {
+const flagCondition: Record<PatientFlag, (owner: string) => SQL | undefined> = {
   urgent: () => inArray(patients.urgencyStatus, [...HIGH_URGENCY]),
   mcs: () => ne(patients.device, "none"),
-  sensitized: () =>
-    sql`${patients.cpra} > ${latestCriterion("immunology", "cpraSensitizedMin")}`,
+  sensitized: (owner) =>
+    sql`${patients.cpra} > ${latestCriterion(owner, "immunology", "cpraSensitizedMin")}`,
 }
 
 /** One WHERE for the list and its counts, so the tiles and the table cannot disagree. */
-function patientWhere(input: PatientFilter): Array<SQL | undefined> {
+function patientWhere(
+  owner: string,
+  input: PatientFilter
+): Array<SQL | undefined> {
   const q = input.q?.trim()
   return [
+    eq(patients.ownerId, owner),
     isNull(patients.deletedAt),
     input.state ? eq(patients.listingState, input.state) : undefined,
     input.abo ? eq(patients.abo, input.abo) : undefined,
     input.urgency ? eq(patients.urgencyStatus, input.urgency) : undefined,
-    input.flag ? flagCondition[input.flag]() : undefined,
+    input.flag ? flagCondition[input.flag](owner) : undefined,
     q
       ? or(
           ilike(patients.fullName, likeContains(q)),
@@ -118,10 +122,11 @@ export type PatientStats = {
 /** KPI counts over every patient matching the filter (not one page). */
 export async function patientStats(
   exec: Executor,
+  owner: string,
   input: PatientFilter,
   today: string = new Date().toISOString().slice(0, 10)
 ): Promise<PatientStats> {
-  const cpraMin = latestCriterion("immunology", "cpraSensitizedMin")
+  const cpraMin = latestCriterion(owner, "immunology", "cpraSensitizedMin")
   const active = sql`${patients.listingState} = 'active'`
   const [row] = await exec
     .select({
@@ -145,7 +150,7 @@ export async function patientStats(
       >`percentile_cont(0.5) within group (order by ${today}::date - ${patients.listingDate}::date) filter (where ${active})`,
     })
     .from(patients)
-    .where(and(...patientWhere(input)))
+    .where(and(...patientWhere(owner, input)))
   return {
     ...row,
     medianWaitDays:
@@ -157,6 +162,7 @@ export async function patientStats(
 
 export async function listPatients(
   exec: Executor,
+  owner: string,
   input: PatientListInput
 ): Promise<Page<PatientRow>> {
   const limit = Math.min(input.limit ?? 50, 200)
@@ -179,7 +185,7 @@ export async function listPatients(
     .from(patients)
     .where(
       and(
-        ...patientWhere(input),
+        ...patientWhere(owner, input),
         cursor ? after(key, patients.id, cursor, dir, keyType) : undefined
       )
     )
@@ -201,13 +207,20 @@ export async function listPatients(
 
 export async function getPatient(
   exec: Executor,
+  owner: string,
   id: string
 ): Promise<Versioned<Patient>> {
   const row = first(
     await exec
       .select({ data: patients.data, version: patients.version })
       .from(patients)
-      .where(and(eq(patients.id, id), isNull(patients.deletedAt)))
+      .where(
+        and(
+          eq(patients.id, id),
+          eq(patients.ownerId, owner),
+          isNull(patients.deletedAt)
+        )
+      )
   )
   if (!row)
     throw new AppError(
@@ -219,6 +232,7 @@ export async function getPatient(
 
 export async function insertPatient(
   exec: Executor,
+  owner: string,
   input: Patient,
   actor: string
 ): Promise<Versioned<Patient>> {
@@ -230,6 +244,7 @@ export async function insertPatient(
   })
   await exec.insert(patients).values({
     id: record.id,
+    ownerId: owner,
     version: 1,
     ...patientCols(record),
     data: record,
@@ -237,6 +252,7 @@ export async function insertPatient(
     updatedAt: now,
   })
   await appendAudit(exec, {
+    owner,
     actor,
     action: "patient.created",
     subjectId: record.id,
@@ -248,6 +264,7 @@ export async function insertPatient(
 
 export async function updatePatient(
   exec: Executor,
+  owner: string,
   input: Patient,
   expectedVersion: number,
   actor: string
@@ -266,6 +283,7 @@ export async function updatePatient(
       .where(
         and(
           eq(patients.id, record.id),
+          eq(patients.ownerId, owner),
           eq(patients.version, expectedVersion),
           isNull(patients.deletedAt)
         )
@@ -273,13 +291,14 @@ export async function updatePatient(
       .returning({ version: patients.version })
   )
   if (!row) {
-    await getPatient(exec, record.id) // throws NOT_FOUND if gone
+    await getPatient(exec, owner, record.id) // throws NOT_FOUND if gone
     throw new AppError(
       "CONFLICT",
       "This patient changed since you opened it. Reload to see the latest version."
     )
   }
   await appendAudit(exec, {
+    owner,
     actor,
     action: "patient.updated",
     subjectId: record.id,
@@ -291,6 +310,7 @@ export async function updatePatient(
 
 export async function softDeletePatient(
   exec: Executor,
+  owner: string,
   id: string,
   actor: string
 ): Promise<void> {
@@ -299,7 +319,13 @@ export async function softDeletePatient(
     await exec
       .update(patients)
       .set({ deletedAt: now, updatedAt: now })
-      .where(and(eq(patients.id, id), isNull(patients.deletedAt)))
+      .where(
+        and(
+          eq(patients.id, id),
+          eq(patients.ownerId, owner),
+          isNull(patients.deletedAt)
+        )
+      )
       .returning({ id: patients.id })
   )
   if (!row)
@@ -308,6 +334,7 @@ export async function softDeletePatient(
       "Patient not found. It may have been deleted."
     )
   await appendAudit(exec, {
+    owner,
     actor,
     action: "patient.deleted",
     subjectId: id,
@@ -316,10 +343,19 @@ export async function softDeletePatient(
   })
 }
 
-export async function activePatients(exec: Executor): Promise<Patient[]> {
+export async function activePatients(
+  exec: Executor,
+  owner: string
+): Promise<Patient[]> {
   const rows = await exec
     .select({ data: patients.data })
     .from(patients)
-    .where(and(eq(patients.listingState, "active"), isNull(patients.deletedAt)))
+    .where(
+      and(
+        eq(patients.ownerId, owner),
+        eq(patients.listingState, "active"),
+        isNull(patients.deletedAt)
+      )
+    )
   return rows.map((r) => r.data)
 }

@@ -5,4 +5,4 @@ import { dashboardSummary } from "@/server/repos/dashboard.server"
 
 export const dashboardFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
-  .handler(() => dashboardSummary(getDb()))
+  .handler(({ context }) => dashboardSummary(getDb(), context.owner))

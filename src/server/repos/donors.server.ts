@@ -51,9 +51,10 @@ const rowSelect = {
 }
 
 /** One WHERE for the list and its counts, so the tiles and the table cannot disagree. */
-function donorWhere(input: DonorFilter): Array<SQL | undefined> {
+function donorWhere(owner: string, input: DonorFilter): Array<SQL | undefined> {
   const q = input.q?.trim()
   return [
+    eq(donors.ownerId, owner),
     isNull(donors.deletedAt),
     input.state ? eq(donors.state, input.state) : undefined,
     input.abo ? eq(donors.abo, input.abo) : undefined,
@@ -84,9 +85,10 @@ export type DonorStats = {
 /** KPI counts over every donor matching the filter (not one page). */
 export async function donorStats(
   exec: Executor,
+  owner: string,
   input: DonorFilter
 ): Promise<DonorStats> {
-  const reviewAge = latestCriterion("donor", "ageReviewAbove")
+  const reviewAge = latestCriterion(owner, "donor", "ageReviewAbove")
   const [row] = await exec
     .select({
       total: count(),
@@ -111,7 +113,7 @@ export async function donorStats(
       ageReviewAbove: reviewAge.mapWith(Number),
     })
     .from(donors)
-    .where(and(...donorWhere(input)))
+    .where(and(...donorWhere(owner, input)))
   return {
     ...row,
     medianAge: row.medianAge === null ? null : Number(row.medianAge),
@@ -120,6 +122,7 @@ export async function donorStats(
 
 export async function listDonors(
   exec: Executor,
+  owner: string,
   input: DonorListInput
 ): Promise<Page<DonorRow>> {
   const limit = Math.min(input.limit ?? 50, 200)
@@ -133,7 +136,7 @@ export async function listDonors(
     .from(donors)
     .where(
       and(
-        ...donorWhere(input),
+        ...donorWhere(owner, input),
         cursor ? after(key, donors.id, cursor, dir, keyType) : undefined
       )
     )
@@ -155,13 +158,20 @@ export async function listDonors(
 
 export async function getDonor(
   exec: Executor,
+  owner: string,
   id: string
 ): Promise<Versioned<Donor>> {
   const row = first(
     await exec
       .select({ data: donors.data, version: donors.version })
       .from(donors)
-      .where(and(eq(donors.id, id), isNull(donors.deletedAt)))
+      .where(
+        and(
+          eq(donors.id, id),
+          eq(donors.ownerId, owner),
+          isNull(donors.deletedAt)
+        )
+      )
   )
   if (!row)
     throw new AppError(
@@ -173,6 +183,7 @@ export async function getDonor(
 
 export async function insertDonor(
   exec: Executor,
+  owner: string,
   input: Donor,
   actor: string
 ): Promise<Versioned<Donor>> {
@@ -184,6 +195,7 @@ export async function insertDonor(
   })
   await exec.insert(donors).values({
     id: record.id,
+    ownerId: owner,
     version: 1,
     ...donorCols(record),
     data: record,
@@ -191,6 +203,7 @@ export async function insertDonor(
     updatedAt: now,
   })
   await appendAudit(exec, {
+    owner,
     actor,
     action: "donor.created",
     subjectId: record.id,
@@ -202,6 +215,7 @@ export async function insertDonor(
 
 export async function updateDonor(
   exec: Executor,
+  owner: string,
   input: Donor,
   expectedVersion: number,
   actor: string
@@ -220,6 +234,7 @@ export async function updateDonor(
       .where(
         and(
           eq(donors.id, record.id),
+          eq(donors.ownerId, owner),
           eq(donors.version, expectedVersion),
           isNull(donors.deletedAt)
         )
@@ -227,13 +242,14 @@ export async function updateDonor(
       .returning({ version: donors.version })
   )
   if (!row) {
-    await getDonor(exec, record.id)
+    await getDonor(exec, owner, record.id)
     throw new AppError(
       "CONFLICT",
       "This donor changed since you opened it. Reload to see the latest version."
     )
   }
   await appendAudit(exec, {
+    owner,
     actor,
     action: "donor.updated",
     subjectId: record.id,
@@ -245,6 +261,7 @@ export async function updateDonor(
 
 export async function softDeleteDonor(
   exec: Executor,
+  owner: string,
   id: string,
   actor: string
 ): Promise<void> {
@@ -253,7 +270,13 @@ export async function softDeleteDonor(
     await exec
       .update(donors)
       .set({ deletedAt: now, updatedAt: now })
-      .where(and(eq(donors.id, id), isNull(donors.deletedAt)))
+      .where(
+        and(
+          eq(donors.id, id),
+          eq(donors.ownerId, owner),
+          isNull(donors.deletedAt)
+        )
+      )
       .returning({ id: donors.id })
   )
   if (!row)
@@ -262,6 +285,7 @@ export async function softDeleteDonor(
       "Donor not found. It may have been deleted."
     )
   await appendAudit(exec, {
+    owner,
     actor,
     action: "donor.deleted",
     subjectId: id,
@@ -270,10 +294,19 @@ export async function softDeleteDonor(
   })
 }
 
-export async function availableDonors(exec: Executor): Promise<Donor[]> {
+export async function availableDonors(
+  exec: Executor,
+  owner: string
+): Promise<Donor[]> {
   const rows = await exec
     .select({ data: donors.data })
     .from(donors)
-    .where(and(eq(donors.state, "available"), isNull(donors.deletedAt)))
+    .where(
+      and(
+        eq(donors.ownerId, owner),
+        eq(donors.state, "available"),
+        isNull(donors.deletedAt)
+      )
+    )
   return rows.map((r) => r.data)
 }

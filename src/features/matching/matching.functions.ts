@@ -26,21 +26,21 @@ const idInput = z.object({ id: z.string().min(1).max(64) })
 
 export const activeRunsFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
-  .handler(() => listActiveRuns(getDb()))
+  .handler(({ context }) => listActiveRuns(getDb(), context.owner))
 
 export const runHistoryFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(runHistorySearch)
-  .handler(({ data }) => listRunHistory(getDb(), data))
+  .handler(({ data, context }) => listRunHistory(getDb(), context.owner, data))
 
 export const getRunFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(idInput)
-  .handler(({ data }) => getRun(getDb(), data.id))
+  .handler(({ data, context }) => getRun(getDb(), context.owner, data.id))
 
 export const cancelRunFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(idInput)
   .handler(({ data, context }) =>
-    requestCancel(getDb(), data.id, context.actor)
+    requestCancel(getDb(), context.owner, data.id, context.actor)
   )

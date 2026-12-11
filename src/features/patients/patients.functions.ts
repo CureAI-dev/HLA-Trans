@@ -39,23 +39,23 @@ const idInput = z.object({ id: z.string().min(1).max(64) })
 export const listPatientsFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(patientListSearch)
-  .handler(({ data }) => listPatients(getDb(), data))
+  .handler(({ data, context }) => listPatients(getDb(), context.owner, data))
 
 export const patientStatsFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(patientFilter)
-  .handler(({ data }) => patientStats(getDb(), data))
+  .handler(({ data, context }) => patientStats(getDb(), context.owner, data))
 
 export const getPatientFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(idInput)
-  .handler(({ data }) => getPatient(getDb(), data.id))
+  .handler(({ data, context }) => getPatient(getDb(), context.owner, data.id))
 
 export const createPatientFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(patientSchema)
   .handler(({ data, context }) =>
-    createPatientWithRun(getDb(), data, context.actor)
+    createPatientWithRun(getDb(), context.owner, data, context.actor)
   )
 
 export const updatePatientFn = createServerFn({ method: "POST" })
@@ -67,19 +67,25 @@ export const updatePatientFn = createServerFn({ method: "POST" })
     })
   )
   .handler(({ data, context }) =>
-    updatePatient(getDb(), data.patient, data.expectedVersion, context.actor)
+    updatePatient(
+      getDb(),
+      context.owner,
+      data.patient,
+      data.expectedVersion,
+      context.actor
+    )
   )
 
 export const deletePatientFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(idInput)
   .handler(({ data, context }) =>
-    softDeletePatient(getDb(), data.id, context.actor)
+    softDeletePatient(getDb(), context.owner, data.id, context.actor)
   )
 
 export const rerunPatientFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(idInput)
   .handler(({ data, context }) =>
-    rerunForPatient(getDb(), data.id, context.actor)
+    rerunForPatient(getDb(), context.owner, data.id, context.actor)
   )

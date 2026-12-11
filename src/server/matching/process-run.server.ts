@@ -40,14 +40,15 @@ export async function processRun(
     await db.select().from(matchRuns).where(eq(matchRuns.id, runId))
   )
   if (!run || run.status !== "running") return run?.status ?? "failed"
-  const criteria = await getCriteriaVersion(db, run.criteriaVersionId)
+  const owner = run.ownerId
+  const criteria = await getCriteriaVersion(db, owner, run.criteriaVersionId)
 
   let subject: Patient | Donor
   try {
     subject =
       run.subjectKind === "donor"
-        ? (await getDonor(db, run.subjectId)).record
-        : (await getPatient(db, run.subjectId)).record
+        ? (await getDonor(db, owner, run.subjectId)).record
+        : (await getPatient(db, owner, run.subjectId)).record
   } catch (error) {
     if (isAppError(error) && error.code === "NOT_FOUND") {
       await finishRun(
@@ -64,8 +65,8 @@ export async function processRun(
   // Sorted by id so a resumed run walks the same chunks; the unique index skips done pairs.
   const counterparts: Array<Patient | Donor> =
     run.subjectKind === "donor"
-      ? (await activePatients(db)).sort(byId)
-      : (await availableDonors(db)).sort(byId)
+      ? (await activePatients(db, owner)).sort(byId)
+      : (await availableDonors(db, owner)).sort(byId)
   const [subjectHash] = await putSnapshots(db, [
     run.subjectKind === "donor"
       ? { kind: "donor", data: subject as Donor }
@@ -141,6 +142,7 @@ export async function processRun(
         .values(
           computed.map((c, i) => ({
             id: newId("mat"),
+            ownerId: owner,
             runId,
             source: "screening" as const,
             patientId: c.patient.id,

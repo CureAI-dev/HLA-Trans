@@ -21,7 +21,8 @@ export const readMiddleware = createMiddleware({ type: "function" })
   .server(async ({ next }) => {
     const user = await currentUser()
     if (!user) throw new AppError("UNAUTHENTICATED", "Sign in to continue.")
-    return next({ context: { user, actor: user.name } })
+    // owner scopes every query: a user only ever sees their own records.
+    return next({ context: { user, actor: user.name, owner: user.id } })
   })
 
 /** Writes are attributed to the signed-in user via `context.actor`. */

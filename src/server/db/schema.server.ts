@@ -28,6 +28,8 @@ export const patients = pgTable(
   "patients",
   {
     id: text("id").primaryKey(),
+    /** Neon Auth user id. Every read and write is scoped to one owner. */
+    ownerId: text("owner_id").notNull(),
     version: integer("version").notNull(),
     mrn: text("mrn").notNull(),
     fullName: text("full_name").notNull(),
@@ -48,14 +50,16 @@ export const patients = pgTable(
   },
   (t) => [
     index("patients_state_idx")
-      .on(t.listingState)
+      .on(t.ownerId, t.listingState)
       .where(sql`${t.deletedAt} is null`),
     index("patients_updated_idx").on(
+      t.ownerId,
       t.updatedAt.desc().nullsFirst(),
       t.id.desc().nullsFirst()
     ),
-    index("patients_name_idx").on(t.sortName, t.id),
+    index("patients_name_idx").on(t.ownerId, t.sortName, t.id),
     index("patients_listed_idx").on(
+      t.ownerId,
       t.listingDate.desc().nullsFirst(),
       t.id.desc().nullsFirst()
     ),
@@ -66,6 +70,8 @@ export const donors = pgTable(
   "donors",
   {
     id: text("id").primaryKey(),
+    /** Neon Auth user id. Every read and write is scoped to one owner. */
+    ownerId: text("owner_id").notNull(),
     version: integer("version").notNull(),
     donorCode: text("donor_code").notNull(),
     state: text("state").notNull(),
@@ -81,13 +87,14 @@ export const donors = pgTable(
   },
   (t) => [
     index("donors_state_idx")
-      .on(t.state)
+      .on(t.ownerId, t.state)
       .where(sql`${t.deletedAt} is null`),
     index("donors_updated_idx").on(
+      t.ownerId,
       t.updatedAt.desc().nullsFirst(),
       t.id.desc().nullsFirst()
     ),
-    index("donors_code_idx").on(t.donorCode, t.id),
+    index("donors_code_idx").on(t.ownerId, t.donorCode, t.id),
   ]
 )
 
@@ -101,14 +108,23 @@ export const recordSnapshots = pgTable(
   (t) => [check("record_snapshots_kind", sql`${t.kind} in ('patient','donor')`)]
 )
 
-export const criteriaVersions = pgTable("criteria_versions", {
-  id: text("id").primaryKey(),
-  version: integer("version").notNull().unique(),
-  author: text("author").notNull(),
-  changeNote: text("change_note").notNull(),
-  criteria: jsonb("criteria").$type<Criteria>().notNull(),
-  createdAt: ts("created_at").notNull(),
-})
+export const criteriaVersions = pgTable(
+  "criteria_versions",
+  {
+    id: text("id").primaryKey(),
+    /** Neon Auth user id. Every read and write is scoped to one owner. */
+    ownerId: text("owner_id").notNull(),
+    version: integer("version").notNull(),
+    author: text("author").notNull(),
+    changeNote: text("change_note").notNull(),
+    criteria: jsonb("criteria").$type<Criteria>().notNull(),
+    createdAt: ts("created_at").notNull(),
+  },
+  (t) => [
+    // Each owner has their own version history; concurrent publishes race on this.
+    uniqueIndex("criteria_versions_owner_version_uq").on(t.ownerId, t.version),
+  ]
+)
 
 export const RUN_STATUSES = [
   "queued",
@@ -128,6 +144,8 @@ export const matchRuns = pgTable(
   "match_runs",
   {
     id: text("id").primaryKey(),
+    /** Neon Auth user id. Every read and write is scoped to one owner. */
+    ownerId: text("owner_id").notNull(),
     trigger: text("trigger").$type<(typeof RUN_TRIGGERS)[number]>().notNull(),
     subjectKind: text("subject_kind").$type<"patient" | "donor">().notNull(),
     subjectId: text("subject_id").notNull(),
@@ -161,15 +179,18 @@ export const matchRuns = pgTable(
     ),
     // Status filter on run history (keyset by created_at, id) and the active list.
     index("match_runs_status_created_idx").on(
+      t.ownerId,
       t.status,
       t.createdAt.desc().nullsFirst(),
       t.id.desc().nullsFirst()
     ),
     index("match_runs_created_idx").on(
+      t.ownerId,
       t.createdAt.desc().nullsFirst(),
       t.id.desc().nullsFirst()
     ),
     index("match_runs_subject_idx").on(
+      t.ownerId,
       t.subjectId,
       t.createdAt.desc().nullsFirst()
     ),
@@ -180,6 +201,8 @@ export const matchResults = pgTable(
   "match_results",
   {
     id: text("id").primaryKey(),
+    /** Neon Auth user id. Every read and write is scoped to one owner. */
+    ownerId: text("owner_id").notNull(),
     runId: text("run_id").references(() => matchRuns.id),
     source: text("source").$type<"screening" | "checked">().notNull(),
     patientId: text("patient_id")
@@ -224,6 +247,7 @@ export const matchResults = pgTable(
       .on(t.runId, t.patientId, t.donorId)
       .where(sql`${t.runId} is not null`),
     index("match_results_created_idx").on(
+      t.ownerId,
       t.createdAt.desc().nullsFirst(),
       t.id.desc().nullsFirst()
     ),
@@ -262,6 +286,8 @@ export const auditLog = pgTable(
       .primaryKey()
       .generatedAlwaysAsIdentity(),
     id: text("id").notNull().unique(),
+    /** Neon Auth user id. Every read and write is scoped to one owner. */
+    ownerId: text("owner_id").notNull(),
     at: ts("at").notNull(),
     actor: text("actor").notNull(),
     action: text("action").notNull(),
@@ -270,8 +296,19 @@ export const auditLog = pgTable(
   },
   (t) => [
     index("audit_at_id_idx").on(
+      t.ownerId,
       t.at.desc().nullsFirst(),
       t.id.desc().nullsFirst()
     ),
   ]
 )
+
+/** Onboarding details, one row per signed-in user. Mutable: users can edit them later. */
+export const userProfiles = pgTable("user_profiles", {
+  userId: text("user_id").primaryKey(),
+  hospital: text("hospital").notNull(),
+  department: text("department").notNull(),
+  post: text("post").notNull(),
+  createdAt: ts("created_at").notNull(),
+  updatedAt: ts("updated_at").notNull(),
+})

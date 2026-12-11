@@ -29,19 +29,21 @@ const id64 = z.string().min(1).max(64)
 export const listMatchesFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(matchListSearch)
-  .handler(({ data }) => listMatches(getDb(), data))
+  .handler(({ data, context }) => listMatches(getDb(), context.owner, data))
 
 export const getMatchFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(z.object({ id: id64 }))
-  .handler(({ data }) => getMatch(getDb(), data.id))
+  .handler(({ data, context }) => getMatch(getDb(), context.owner, data.id))
 
 export const checkPairFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(
     z.object({ patientId: id64, donorId: id64, pair: pairInputsSchema })
   )
-  .handler(({ data, context }) => checkPair(getDb(), data, context.actor))
+  .handler(({ data, context }) =>
+    checkPair(getDb(), context.owner, data, context.actor)
+  )
 
 export const decideMatchFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
@@ -52,5 +54,11 @@ export const decideMatchFn = createServerFn({ method: "POST" })
     })
   )
   .handler(({ data, context }) =>
-    decideMatch(getDb(), data.matchId, data.decision, context.actor)
+    decideMatch(
+      getDb(),
+      context.owner,
+      data.matchId,
+      data.decision,
+      context.actor
+    )
   )

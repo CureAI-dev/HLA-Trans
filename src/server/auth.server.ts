@@ -70,3 +70,51 @@ export async function signUpWithEmail(
 export async function signOutCurrent() {
   await auth().signOut()
 }
+
+/** Where the browser lands after Google. /sign-in finishes the sign-in, then goes to `redirect`. */
+function socialCallbackUrl(redirect: string): string {
+  const origin = getRequestHeader("origin") ?? new URL(getRequest().url).origin
+  const url = new URL("/sign-in", origin)
+  url.searchParams.set("redirect", redirect)
+  return url.toString()
+}
+
+/**
+ * Starts Google OAuth through Neon Auth. Neon sets a short-lived challenge cookie (on our
+ * domain, via the context above) and returns Google's consent page URL for the browser.
+ * The Google provider must be enabled for the branch in the Neon Auth console.
+ */
+export async function signInWithGoogle(
+  redirect: string
+): Promise<{ url: string }> {
+  const { data, error } = await auth().signIn.social({
+    provider: "google",
+    callbackURL: socialCallbackUrl(redirect),
+  })
+  if (error) throw new AppError("VALIDATION", authMessage(error))
+  const url = (data as { url?: unknown } | null)?.url
+  if (typeof url !== "string")
+    throw new AppError(
+      "VALIDATION",
+      "Google sign-in is not available. Try again."
+    )
+  return { url }
+}
+
+/**
+ * Neon redirects back with `neon_auth_session_verifier`. Sending it with the challenge cookie
+ * to get-session makes Neon issue the session cookies, which we set on our domain.
+ */
+export async function completeSocialSignIn(verifier: string): Promise<void> {
+  // The typed query only lists Better Auth's own flags; Neon forwards any query param.
+  const query = { neon_auth_session_verifier: verifier } as Record<
+    string,
+    unknown
+  >
+  const { data, error } = await auth().getSession({ query })
+  if (error || !data?.user)
+    throw new AppError(
+      "UNAUTHENTICATED",
+      "Google sign-in did not finish. Try again."
+    )
+}

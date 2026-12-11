@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuditRouteImport } from './routes/audit'
 import { Route as CriteriaRouteImport } from './routes/criteria'
 import { Route as DataRouteImport } from './routes/data'
+import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as DonorsIndexRouteImport } from './routes/donors/index'
 import { Route as DonorsDonorIdRouteImport } from './routes/donors/$donorId'
@@ -52,6 +53,11 @@ const CriteriaRoute = CriteriaRouteImport.update({
 const DataRoute = DataRouteImport.update({
   id: '/data',
   path: '/data',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OnboardingRoute = OnboardingRouteImport.update({
+  id: '/onboarding',
+  path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SignInRoute = SignInRouteImport.update({
@@ -160,6 +166,7 @@ export interface FileRoutesByFullPath {
   '/audit': typeof AuditRoute
   '/criteria': typeof CriteriaRoute
   '/data': typeof DataRoute
+  '/onboarding': typeof OnboardingRoute
   '/sign-in': typeof SignInRoute
   '/donors/$donorId': typeof DonorsDonorIdRouteWithChildren
   '/donors/new': typeof DonorsNewRoute
@@ -186,6 +193,7 @@ export interface FileRoutesByTo {
   '/audit': typeof AuditRoute
   '/criteria': typeof CriteriaRoute
   '/data': typeof DataRoute
+  '/onboarding': typeof OnboardingRoute
   '/sign-in': typeof SignInRoute
   '/donors/new': typeof DonorsNewRoute
   '/evaluations/$evaluationId': typeof EvaluationsEvaluationIdRoute
@@ -211,6 +219,7 @@ export interface FileRoutesById {
   '/audit': typeof AuditRoute
   '/criteria': typeof CriteriaRoute
   '/data': typeof DataRoute
+  '/onboarding': typeof OnboardingRoute
   '/sign-in': typeof SignInRoute
   '/donors/$donorId': typeof DonorsDonorIdRouteWithChildren
   '/donors/new': typeof DonorsNewRoute
@@ -239,6 +248,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/criteria'
     | '/data'
+    | '/onboarding'
     | '/sign-in'
     | '/donors/$donorId'
     | '/donors/new'
@@ -265,6 +275,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/criteria'
     | '/data'
+    | '/onboarding'
     | '/sign-in'
     | '/donors/new'
     | '/evaluations/$evaluationId'
@@ -289,6 +300,7 @@ export interface FileRouteTypes {
     | '/audit'
     | '/criteria'
     | '/data'
+    | '/onboarding'
     | '/sign-in'
     | '/donors/$donorId'
     | '/donors/new'
@@ -316,6 +328,7 @@ export interface RootRouteChildren {
   AuditRoute: typeof AuditRoute
   CriteriaRoute: typeof CriteriaRoute
   DataRoute: typeof DataRoute
+  OnboardingRoute: typeof OnboardingRoute
   SignInRoute: typeof SignInRoute
   DonorsDonorIdRoute: typeof DonorsDonorIdRouteWithChildren
   DonorsNewRoute: typeof DonorsNewRoute
@@ -362,6 +375,13 @@ declare module '@tanstack/react-router' {
       path: '/data'
       fullPath: '/data'
       preLoaderRoute: typeof DataRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/onboarding': {
+      id: '/onboarding'
+      path: '/onboarding'
+      fullPath: '/onboarding'
+      preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/sign-in': {
@@ -539,6 +559,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuditRoute: AuditRoute,
   CriteriaRoute: CriteriaRoute,
   DataRoute: DataRoute,
+  OnboardingRoute: OnboardingRoute,
   SignInRoute: SignInRoute,
   DonorsDonorIdRoute: DonorsDonorIdRouteWithChildren,
   DonorsNewRoute: DonorsNewRoute,

@@ -9,6 +9,9 @@ import {
 import { donorStats, insertDonor, listDonors } from "../donors.server"
 import { donor, patient } from "@/domain/__tests__/builders"
 
+/** Owner of every record a test writes (the Neon Auth user id in the app). */
+const OWNER = "user_test"
+
 const actor = "Dr Ada Okafor"
 
 describe("patient list stats", () => {
@@ -58,6 +61,7 @@ describe("patient list stats", () => {
     for (const r of rows)
       await insertPatient(
         db,
+        OWNER,
         patient({
           id: r.id,
           identity: { mrn: r.id },
@@ -77,7 +81,7 @@ describe("patient list stats", () => {
 
   it("counts every matching record and follows the filters", async () => {
     const db = await seed()
-    const all = await patientStats(db, {}, "2026-11-22")
+    const all = await patientStats(db, OWNER, {}, "2026-11-22")
     expect(all).toEqual({
       total: 4,
       active: 3,
@@ -87,7 +91,7 @@ describe("patient list stats", () => {
       sensitizedMin: 10,
       medianWaitDays: 20, // active only: 10, 20, 30 days
     })
-    const groupO = await patientStats(db, { abo: "O" }, "2026-11-22")
+    const groupO = await patientStats(db, OWNER, { abo: "O" }, "2026-11-22")
     expect(groupO).toMatchObject({
       total: 3,
       active: 2,
@@ -101,21 +105,23 @@ describe("patient list stats", () => {
     const db = await seed()
     for (const flag of ["urgent", "mcs", "sensitized"] as const) {
       const [stats, page] = await Promise.all([
-        patientStats(db, { flag }),
-        listPatients(db, { flag }),
+        patientStats(db, OWNER, { flag }),
+        listPatients(db, OWNER, { flag }),
       ])
       expect(page.items).toHaveLength(stats.total)
     }
     expect(
-      (await listPatients(db, { flag: "mcs" })).items.map((r) => r.id).sort()
+      (await listPatients(db, OWNER, { flag: "mcs" })).items
+        .map((r) => r.id)
+        .sort()
     ).toEqual(["pat_1", "pat_4"])
   })
 
   it("skips deleted records and returns null median when nobody is active", async () => {
     const db = await seed()
     for (const id of ["pat_1", "pat_2", "pat_3"])
-      await softDeletePatient(db, id, actor)
-    const stats = await patientStats(db, {}, "2026-11-22")
+      await softDeletePatient(db, OWNER, id, actor)
+    const stats = await patientStats(db, OWNER, {}, "2026-11-22")
     expect(stats).toMatchObject({ total: 1, active: 0, medianWaitDays: null })
   })
 })
@@ -134,6 +140,7 @@ describe("donor list stats", () => {
     for (const r of rows)
       await insertDonor(
         db,
+        OWNER,
         donor({
           id: r.id,
           identity: { donorId: r.id, state: r.state, ageYears: r.age },
@@ -142,7 +149,7 @@ describe("donor list stats", () => {
         }),
         actor
       )
-    expect(await donorStats(db, {})).toEqual({
+    expect(await donorStats(db, OWNER, {})).toEqual({
       total: 3,
       available: 2,
       allocated: 1,
@@ -151,8 +158,10 @@ describe("donor list stats", () => {
       ageReview: 2,
       ageReviewAbove: 45,
     })
-    const stats = await donorStats(db, { abo: "O" })
+    const stats = await donorStats(db, OWNER, { abo: "O" })
     expect(stats).toMatchObject({ total: 2, dcd: 0, medianAge: 37.5 })
-    expect((await listDonors(db, { abo: "O" })).items).toHaveLength(stats.total)
+    expect((await listDonors(db, OWNER, { abo: "O" })).items).toHaveLength(
+      stats.total
+    )
   })
 })

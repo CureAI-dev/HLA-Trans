@@ -1,7 +1,13 @@
 import { useState } from "react"
 import { createFileRoute, redirect } from "@tanstack/react-router"
 import { z } from "zod"
-import { useSignIn, useSignUp } from "@/features/auth/auth.mutations"
+import {
+  useGoogleSignIn,
+  useSignIn,
+  useSignUp,
+} from "@/features/auth/auth.mutations"
+import { completeSocialSignInFn } from "@/features/auth/auth.functions"
+import { authKeys } from "@/features/auth/auth.queries"
 import { errorMessage, isAppError } from "@/lib/app-error"
 import { Button } from "@/components/ui/button"
 import {
@@ -9,10 +15,16 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
+  FieldSeparator,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { ConcordMark } from "@/components/app/concord-logo"
+import { BrandPanel } from "@/components/app/brand-panel"
+import { GoogleIcon } from "@/components/app/google-icon"
+import { Badge } from "@/components/ui/badge"
+
+/** Off until our own Google OAuth app is set up in Neon Auth (shared dev keys only for now). */
+const GOOGLE_SIGN_IN_ENABLED = false as boolean
 
 /** Only same-app paths: never redirect to another origin (e.g. `//evil.example`). */
 const safePath = z
@@ -23,9 +35,33 @@ const safePath = z
   .catch(undefined)
 
 export const Route = createFileRoute("/sign-in")({
-  validateSearch: z.object({ redirect: safePath }),
-  beforeLoad: ({ context, search }) => {
-    if (context.user) throw redirect({ to: search.redirect ?? "/" })
+  validateSearch: z.object({
+    redirect: safePath,
+    /** Set by Neon Auth when Google sends the browser back here. */
+    neon_auth_session_verifier: z
+      .string()
+      .max(2000)
+      .optional()
+      .catch(undefined),
+    googleFailed: z.boolean().optional().catch(undefined),
+  }),
+  beforeLoad: async ({ context, search }) => {
+    const target = search.redirect ?? "/"
+    if (context.user) throw redirect({ to: target })
+    const verifier = search.neon_auth_session_verifier
+    if (!verifier) return
+    try {
+      await completeSocialSignInFn({ data: { verifier } })
+    } catch {
+      throw redirect({
+        to: "/sign-in",
+        search: { redirect: search.redirect, googleFailed: true },
+        replace: true,
+      })
+    }
+    // The root guard cached "signed out"; drop it so the next check sees the new session.
+    context.queryClient.removeQueries({ queryKey: authKeys.session() })
+    throw redirect({ to: target, replace: true })
   },
   head: () => ({ meta: [{ title: "Sign in · Concord" }] }),
   component: SignInPage,
@@ -39,11 +75,17 @@ function SignInPage() {
   const [mode, setMode] = useState<Mode>("sign-in")
   const signIn = useSignIn(target)
   const signUp = useSignUp(target)
+  const google = useGoogleSignIn(target)
   const active = mode === "sign-in" ? signIn : signUp
   const issues = isAppError(active.error) ? active.error.issues : {}
   const formError =
     active.error && Object.keys(issues).length === 0
       ? errorMessage(active.error, "Sign-in failed. Try again.")
+      : null
+  const googleError = google.error
+    ? errorMessage(google.error, "Google sign-in failed. Try again.")
+    : search.googleFailed
+      ? "Google sign-in did not finish. Try again."
       : null
 
   return (
@@ -57,12 +99,42 @@ function SignInPage() {
             </h1>
             <p className="mt-2 text-sm text-pretty text-muted-foreground">
               {mode === "sign-in"
-                ? "Use the email and password you registered with."
+                ? GOOGLE_SIGN_IN_ENABLED
+                  ? "Use Google, or the email and password you registered with."
+                  : "Use the email and password you registered with."
                 : "Your name is recorded on every change and decision you make."}
             </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="mt-8 h-10 w-full gap-2.5"
+              disabled={
+                !GOOGLE_SIGN_IN_ENABLED || google.isPending || google.isSuccess
+              }
+              onClick={() => google.mutate()}
+            >
+              <GoogleIcon className="size-4" />
+              {google.isPending || google.isSuccess
+                ? "Opening Google…"
+                : "Continue with Google"}
+              {!GOOGLE_SIGN_IN_ENABLED && (
+                <Badge variant="secondary" className="ml-1">
+                  Coming soon
+                </Badge>
+              )}
+            </Button>
+            {googleError && (
+              <p
+                role="alert"
+                className="mt-3 border-l-2 border-destructive pl-3 text-sm text-destructive"
+              >
+                {googleError}
+              </p>
+            )}
+            <FieldSeparator className="my-6">or use email</FieldSeparator>
             <form
               noValidate
-              className="mt-8"
               onSubmit={(event) => {
                 event.preventDefault()
                 const form = new FormData(event.currentTarget)
@@ -163,49 +235,5 @@ function SignInPage() {
         </section>
       </main>
     </ScrollArea>
-  )
-}
-
-const HALF =
-  "M51 36 C47 30 41 27 34.5 27 C24.5 27 19 35.5 19 46 C19 63 33 80 51 100"
-
-/** Deep teal in both themes: the brand field, not a themed surface. */
-function BrandPanel() {
-  return (
-    <aside className="relative flex flex-col justify-between gap-8 overflow-hidden bg-[#0a4f5c] px-4 py-6 text-[#e8f3f4] sm:px-10 md:py-10">
-      <div className="flex items-center gap-2.5 text-base font-semibold">
-        <ConcordMark className="size-6 md:hidden" />
-        Concord
-      </div>
-      <svg
-        viewBox="12 20 104 88"
-        aria-hidden="true"
-        className="hidden w-[min(78%,26rem)] self-center text-[#9fd3da] md:block"
-      >
-        <g
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="5"
-          strokeLinecap="round"
-        >
-          <g className="concord-half-left">
-            <path d={HALF} />
-          </g>
-          <g className="concord-half-right">
-            <path d={HALF} transform="translate(128 0) scale(-1 1)" />
-          </g>
-        </g>
-      </svg>
-      <div className="max-w-[26rem] space-y-4">
-        <p className="text-lg leading-snug font-light text-pretty md:text-2xl">
-          Check donor hearts against waiting patients, and record who decided
-          what, and why.
-        </p>
-        <p className="text-xs leading-relaxed text-[#9fc4c9]">
-          Demo environment. Every patient and donor here is made up. Do not
-          enter real patient information.
-        </p>
-      </div>
-    </aside>
   )
 }

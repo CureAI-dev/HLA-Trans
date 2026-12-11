@@ -13,26 +13,47 @@ export type DashboardSummary = {
 }
 
 export async function dashboardSummary(
-  exec: Executor
+  exec: Executor,
+  owner: string
 ): Promise<DashboardSummary> {
   const [a, b, c, recent, pending] = await Promise.all([
     exec
       .select({ n: count() })
       .from(patients)
       .where(
-        and(eq(patients.listingState, "active"), isNull(patients.deletedAt))
+        and(
+          eq(patients.ownerId, owner),
+          eq(patients.listingState, "active"),
+          isNull(patients.deletedAt)
+        )
       ),
     exec
       .select({ n: count() })
       .from(donors)
-      .where(and(eq(donors.state, "available"), isNull(donors.deletedAt))),
+      .where(
+        and(
+          eq(donors.ownerId, owner),
+          eq(donors.state, "available"),
+          isNull(donors.deletedAt)
+        )
+      ),
     exec
       .select({ n: count() })
       .from(matchResults)
       .leftJoin(decisions, eq(decisions.matchId, matchResults.id))
-      .where(and(eq(matchResults.source, "checked"), isNull(decisions.id))),
-    listMatches(exec, { limit: 8 }),
-    listMatches(exec, { source: "checked", decision: "pending", limit: 8 }),
+      .where(
+        and(
+          eq(matchResults.ownerId, owner),
+          eq(matchResults.source, "checked"),
+          isNull(decisions.id)
+        )
+      ),
+    listMatches(exec, owner, { limit: 8 }),
+    listMatches(exec, owner, {
+      source: "checked",
+      decision: "pending",
+      limit: 8,
+    }),
   ])
   return {
     activePatients: a[0]?.n ?? 0,

@@ -38,23 +38,23 @@ const idInput = z.object({ id: z.string().min(1).max(64) })
 export const listDonorsFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(donorListSearch)
-  .handler(({ data }) => listDonors(getDb(), data))
+  .handler(({ data, context }) => listDonors(getDb(), context.owner, data))
 
 export const donorStatsFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(donorFilter)
-  .handler(({ data }) => donorStats(getDb(), data))
+  .handler(({ data, context }) => donorStats(getDb(), context.owner, data))
 
 export const getDonorFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
   .validator(idInput)
-  .handler(({ data }) => getDonor(getDb(), data.id))
+  .handler(({ data, context }) => getDonor(getDb(), context.owner, data.id))
 
 export const createDonorFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(donorSchema)
   .handler(({ data, context }) =>
-    createDonorWithRun(getDb(), data, context.actor)
+    createDonorWithRun(getDb(), context.owner, data, context.actor)
   )
 
 export const updateDonorFn = createServerFn({ method: "POST" })
@@ -66,19 +66,25 @@ export const updateDonorFn = createServerFn({ method: "POST" })
     })
   )
   .handler(({ data, context }) =>
-    updateDonor(getDb(), data.donor, data.expectedVersion, context.actor)
+    updateDonor(
+      getDb(),
+      context.owner,
+      data.donor,
+      data.expectedVersion,
+      context.actor
+    )
   )
 
 export const deleteDonorFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(idInput)
   .handler(({ data, context }) =>
-    softDeleteDonor(getDb(), data.id, context.actor)
+    softDeleteDonor(getDb(), context.owner, data.id, context.actor)
   )
 
 export const rerunDonorFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
   .validator(idInput)
   .handler(({ data, context }) =>
-    rerunForDonor(getDb(), data.id, context.actor)
+    rerunForDonor(getDb(), context.owner, data.id, context.actor)
   )

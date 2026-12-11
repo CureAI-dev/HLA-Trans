@@ -11,11 +11,11 @@ import {
 
 export const latestCriteriaFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
-  .handler(() => latestCriteria(getDb()))
+  .handler(({ context }) => latestCriteria(getDb(), context.owner))
 
 export const criteriaVersionsFn = createServerFn({ method: "GET" })
   .middleware([readMiddleware])
-  .handler(() => listCriteriaVersions(getDb()))
+  .handler(({ context }) => listCriteriaVersions(getDb(), context.owner))
 
 export const publishCriteriaFn = createServerFn({ method: "POST" })
   .middleware([writeMiddleware])
@@ -27,6 +27,12 @@ export const publishCriteriaFn = createServerFn({ method: "POST" })
   )
   .handler(({ data, context }) =>
     getDb().transaction((tx) =>
-      publishCriteria(tx, data.criteria, data.changeNote, context.actor)
+      publishCriteria(
+        tx,
+        context.owner,
+        data.criteria,
+        data.changeNote,
+        context.actor
+      )
     )
   )

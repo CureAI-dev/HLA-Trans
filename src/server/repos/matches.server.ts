@@ -44,7 +44,7 @@ export type MatchListInput = {
   limit?: number
 }
 
-const latestCriteriaId = sql`(select id from ${criteriaVersions} order by version desc limit 1)`
+const latestCriteriaId = sql`(select cv.id from ${criteriaVersions} cv where cv.owner_id = ${matchResults.ownerId} order by cv.version desc limit 1)`
 const outOfDate = sql<boolean>`(
   ${patients.contentHash} <> ${matchResults.patientSnapshot}
   or ${donors.contentHash} <> ${matchResults.donorSnapshot}
@@ -54,6 +54,7 @@ const screenKeyC = sql`${matchResults.screenKey} collate "C"`
 
 export async function listMatches(
   exec: Executor,
+  owner: string,
   input: MatchListInput
 ): Promise<Page<MatchRow>> {
   const limit = Math.min(input.limit ?? 50, 200)
@@ -87,6 +88,7 @@ export async function listMatches(
     .leftJoin(decisions, eq(decisions.matchId, matchResults.id))
     .where(
       and(
+        eq(matchResults.ownerId, owner),
         input.overall ? eq(matchResults.overall, input.overall) : undefined,
         input.source ? eq(matchResults.source, input.source) : undefined,
         input.decision === "pending"
@@ -133,6 +135,7 @@ const dSnap = alias(recordSnapshots, "d_snap")
 
 export async function getMatch(
   exec: Executor,
+  owner: string,
   id: string
 ): Promise<MatchDetail> {
   const row = first(
@@ -150,10 +153,14 @@ export async function getMatch(
       .innerJoin(patients, eq(patients.id, matchResults.patientId))
       .innerJoin(donors, eq(donors.id, matchResults.donorId))
       .leftJoin(decisions, eq(decisions.matchId, matchResults.id))
-      .where(eq(matchResults.id, id))
+      .where(and(eq(matchResults.id, id), eq(matchResults.ownerId, owner)))
   )
   if (!row) throw new AppError("NOT_FOUND", "Match result not found.")
-  const criteria = await getCriteriaVersion(exec, row.m.criteriaVersionId)
+  const criteria = await getCriteriaVersion(
+    exec,
+    owner,
+    row.m.criteriaVersionId
+  )
   return {
     id: row.m.id,
     source: row.m.source,
@@ -185,6 +192,7 @@ export async function getMatch(
 
 export async function checkPair(
   db: Db,
+  owner: string,
   input: { patientId: string; donorId: string; pair: PairInputs },
   actor: string
 ): Promise<{ id: string }> {
@@ -192,9 +200,9 @@ export async function checkPair(
   return db.transaction(async (tx) => {
     const [{ record: patient }, { record: donor }, criteria] =
       await Promise.all([
-        getPatient(tx, input.patientId),
-        getDonor(tx, input.donorId),
-        latestCriteria(tx),
+        getPatient(tx, owner, input.patientId),
+        getDonor(tx, owner, input.donorId),
+        latestCriteria(tx, owner),
       ])
     const now = new Date()
     const result = evaluate({
@@ -211,6 +219,7 @@ export async function checkPair(
     const id = newId("mat")
     await tx.insert(matchResults).values({
       id,
+      ownerId: owner,
       runId: null,
       source: "checked",
       patientId: patient.id,
@@ -232,6 +241,7 @@ export async function checkPair(
       createdAt: now,
     })
     await appendAudit(tx, {
+      owner,
       actor,
       action: "match.checked",
       subjectId: id,
@@ -244,6 +254,7 @@ export async function checkPair(
 
 export async function decideMatch(
   db: Db,
+  owner: string,
   matchId: string,
   input: Omit<Decision, "decidedAt">,
   actor: string
@@ -264,7 +275,9 @@ export async function decideMatch(
       await tx
         .select({ source: matchResults.source, result: matchResults.result })
         .from(matchResults)
-        .where(eq(matchResults.id, matchId))
+        .where(
+          and(eq(matchResults.id, matchId), eq(matchResults.ownerId, owner))
+        )
         .for("share")
     )
     if (!m) throw new AppError("NOT_FOUND", "Match result not found.")
@@ -297,6 +310,7 @@ export async function decideMatch(
         "This match result already has a final decision."
       )
     await appendAudit(tx, {
+      owner,
       actor,
       action: "match.decided",
       subjectId: matchId,

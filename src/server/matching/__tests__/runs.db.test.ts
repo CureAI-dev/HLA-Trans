@@ -20,21 +20,25 @@ import { DEFAULT_CRITERIA } from "@/domain/criteria"
 import { screenDonor } from "@/domain/engine"
 import { donor, patient } from "@/domain/__tests__/builders"
 
+/** Owner of every record a test writes (the Neon Auth user id in the app). */
+const OWNER = "user_test"
+
 const actor = "Dr Ada Okafor"
 const now = new Date("2026-11-14T12:00:00Z")
 
 async function setup(activeCount: number) {
   const db = testDb()
-  await ensureInitialCriteria(db)
+  await ensureInitialCriteria(db, OWNER)
   const ps = Array.from({ length: activeCount }, (_, i) =>
     patient({
       id: `pat_${i}`,
       listing: { state: "active", urgencyStatus: i % 2 ? "A1" : "A3" },
     })
   )
-  for (const p of ps) await insertPatient(db, p, actor)
+  for (const p of ps) await insertPatient(db, OWNER, p, actor)
   await insertPatient(
     db,
+    OWNER,
     patient({ id: "pat_inactive", listing: { state: "inactive" } }),
     actor
   )
@@ -42,7 +46,7 @@ async function setup(activeCount: number) {
     id: "don_1",
     identity: { state: "available", ageYears: 30 },
   })
-  const { runId } = await createDonorWithRun(db, d, actor)
+  const { runId } = await createDonorWithRun(db, OWNER, d, actor)
   return { db, ps, d, runId }
 }
 
@@ -52,11 +56,12 @@ describe("match runs", () => {
 
   it("outbox: rolling back the record also rolls back the run", async () => {
     const db = testDb()
-    await ensureInitialCriteria(db)
+    await ensureInitialCriteria(db, OWNER)
     await db
       .transaction(async (tx) => {
-        await insertDonor(tx, donor({ id: "don_x" }), actor)
+        await insertDonor(tx, OWNER, donor({ id: "don_x" }), actor)
         await enqueueRun(tx, {
+          owner: OWNER,
           subjectKind: "donor",
           subjectId: "don_x",
           subjectLabel: "X",
@@ -74,10 +79,10 @@ describe("match runs", () => {
     const { db, ps, d, runId } = await setup(7)
     expect(await claimNextRun(db)).toBe(runId)
     expect(await processRun(db, runId, { chunkSize: 3, now })).toBe("succeeded")
-    const run = await getRun(db, runId)
+    const run = await getRun(db, OWNER, runId)
     expect(run).toMatchObject({ status: "succeeded", total: 7, processed: 7 })
     expect(run.passCount + run.reviewCount + run.failCount).toBe(7)
-    const page = await listMatches(db, { runId, order: "screen" })
+    const page = await listMatches(db, OWNER, { runId, order: "screen" })
     const expected = screenDonor(d, ps, DEFAULT_CRITERIA, now).map(
       (r) => r.patient.id
     )
@@ -114,30 +119,31 @@ describe("match runs", () => {
       .from(matchResults)
       .where(eq(matchResults.runId, runId))
     expect(n).toBe(5)
-    const run = await getRun(db, runId)
+    const run = await getRun(db, OWNER, runId)
     expect(run.passCount + run.reviewCount + run.failCount).toBe(5)
   })
 
   it("cancels queued runs immediately and running runs between chunks", async () => {
     const { db, runId } = await setup(4)
-    expect(await requestCancel(db, runId, actor)).toBe("cancelled")
-    await expect(requestCancel(db, runId, actor)).rejects.toMatchObject({
+    expect(await requestCancel(db, OWNER, runId, actor)).toBe("cancelled")
+    await expect(requestCancel(db, OWNER, runId, actor)).rejects.toMatchObject({
       code: "CONFLICT",
     })
 
     const { runId: run2 } = await createDonorWithRun(
       db,
+      OWNER,
       donor({ id: "don_2", identity: { state: "available" } }),
       actor
     )
     await claimNextRun(db)
-    await requestCancel(db, run2, actor)
+    await requestCancel(db, OWNER, run2, actor)
     expect(await processRun(db, run2, { chunkSize: 1, now })).toBe("cancelled")
   })
 
   it("cancels when the subject was deleted before processing", async () => {
     const { db, runId } = await setup(2)
-    await softDeleteDonor(db, "don_1", actor)
+    await softDeleteDonor(db, OWNER, "don_1", actor)
     await claimNextRun(db)
     expect(await processRun(db, runId, { now })).toBe("cancelled")
   })
@@ -152,14 +158,15 @@ describe("match runs", () => {
         .where(eq(matchRuns.id, runId))
       await reapStaleRuns(db)
     }
-    expect((await getRun(db, runId)).status).toBe("failed")
+    expect((await getRun(db, OWNER, runId)).status).toBe("failed")
   })
 
   it("filters history by status and an inclusive day range", async () => {
     const db = testDb()
-    await ensureInitialCriteria(db)
+    await ensureInitialCriteria(db, OWNER)
     const queue = async (id: string, day: string) => {
       const runId = await enqueueRun(db, {
+        owner: OWNER,
         subjectKind: "donor",
         subjectId: id,
         subjectLabel: id,
@@ -175,10 +182,10 @@ describe("match runs", () => {
     const early = await queue("don_a", "2026-11-01")
     const mid = await queue("don_b", "2026-11-05")
     const late = await queue("don_c", "2026-11-09")
-    await requestCancel(db, mid, actor)
+    await requestCancel(db, OWNER, mid, actor)
 
-    const ids = async (input: Parameters<typeof listRunHistory>[1]) =>
-      (await listRunHistory(db, input)).items.map((r) => r.id)
+    const ids = async (input: Parameters<typeof listRunHistory>[2]) =>
+      (await listRunHistory(db, OWNER, input)).items.map((r) => r.id)
     expect(await ids({ from: "2026-11-05", to: "2026-11-09" })).toEqual([
       late,
       mid,
